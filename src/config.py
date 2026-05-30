@@ -35,6 +35,24 @@ TEAM_SLUGS: dict[str, str] = {
     "ENG-Premier League": "Chelsea",
 }
 
+# FBref's own short team names (what appears in the read_*_stats index). These
+# differ from the display slugs above — notably "Leverkusen" vs "Bayer
+# Leverkusen". Used for filtering raw scrapes to the target team.
+FBREF_TEAM_NAMES: dict[str, str] = {
+    "GER-Bundesliga": "Leverkusen",
+    "ESP-La Liga": "Real Madrid",
+    "ENG-Premier League": "Chelsea",
+}
+
+# Map an FBref short name back to the canonical display name used everywhere
+# else (dashboard, processed tables).
+FBREF_TO_DISPLAY: dict[str, str] = {
+    "Leverkusen": "Bayer Leverkusen",
+    "Bayer Leverkusen": "Bayer Leverkusen",
+    "Chelsea": "Chelsea",
+    "Real Madrid": "Real Madrid",
+}
+
 # Convenience reverse-ish lookups used by the dashboard.
 CLUB_COLORS: dict[str, str] = {
     "Bayer Leverkusen": "#e8614a",  # Leverkusen red

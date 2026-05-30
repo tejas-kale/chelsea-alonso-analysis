@@ -52,3 +52,18 @@ st.plotly_chart(
                      y_title="Recoveries / 90"),
     use_container_width=True,
 )
+
+# Shown only when live FBref data is loaded: modern FBref dropped the StatsBomb
+# pressure columns, so PPDA/press-success are unavailable and we fall back to a
+# defensive-actions proxy (Fls + Int + TklW per 90).
+if "def_actions_p90" in view.columns and view["def_actions_p90"].notna().any():
+    st.caption(
+        "ℹ️ Live FBref data detected. PPDA / press-success above are unavailable "
+        "from current FBref; the defensive-actions proxy below stands in."
+    )
+    st.plotly_chart(
+        timeseries_chart(view, "def_actions_p90", "def_actions_p90_roll5",
+                         title="Defensive actions p90 — Fls + Int + TklW (rolling)",
+                         y_title="Defensive actions / 90"),
+        use_container_width=True,
+    )

@@ -39,13 +39,39 @@ uv sync                      # install all dependencies (incl. dev)
 # 1. Collect raw data (FBref + SoFIFA). Failures per-table are isolated.
 uv run python -m src.collect
 
-# 2. Build processed tables. Falls back to a synthetic demo dataset when no
-#    raw data is present, so the dashboard always has something to show.
-uv run python -m src.process        # or: python -m src.sample_data
+# 2. Build processed tables. Generates a synthetic demo dataset as a baseline,
+#    then overwrites individual tables with LIVE data wherever the required raw
+#    files exist, so the dashboard is always populated.
+uv run python -m src.process        # or: python -m src.sample_data (demo only)
 
 # 3. Launch the dashboard.
 uv run streamlit run app.py
 ```
+
+### Live FBref column mapping
+
+`src/mapping.py` translates raw, *flattened* soccerdata frames into the processed
+schema. It handles three live-data realities:
+
+- **Season codes** come back as `2324`; `fbref_season_to_display` normalises them
+  to `2023-2024`.
+- **Team names** are FBref short forms (`Leverkusen`, or `vs Chelsea` for
+  opponent rows); `normalise_team` maps them to display names.
+- **Columns** are group-prefixed after flattening (`Performance_Int`,
+  `Total_Att`, `Carries_PrgDist`). They are resolved through *alias lists*
+  (`resolve_column`) rather than one hardcoded spelling, so minor FBref naming
+  drift does not silently zero-out a metric.
+
+`src/process.py` wires `buildup`, `set_pieces`, `player_fits` and a `pressing`
+proxy to live data; player-lineup–dependent tables (`wing_backs`, `alonso_dna`,
+`squad_health`) stay on demo data pending a reliable per-match lineup source.
+
+> **Note on PPDA.** Modern FBref no longer publishes the StatsBomb "Pressures" /
+> pitch-zone columns the original PPDA formula assumed. Live pressing therefore
+> falls back to the defensive-actions proxy (`Fls + Int + TklW` per 90) used in
+> the project notebook; PPDA / press-success fields are left `NaN` and the
+> Pressing page surfaces the proxy chart instead. The demo dataset still
+> includes synthetic PPDA so the benchmark visualisation is demonstrable.
 
 If SoFIFA scraping is blocked (it needs a headless Chrome), download the
 `stefanoleone992` FIFA dataset CSV from Kaggle and place it at

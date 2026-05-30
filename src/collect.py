@@ -20,7 +20,7 @@ try:  # soccerdata is heavy; import lazily-friendly but keep module attr for moc
 except Exception:  # pragma: no cover - exercised only when dependency missing
     sd = None  # type: ignore
 
-from src.config import LEAGUES, RAW_DIR, TEAM_SLUGS, league_slug
+from src.config import FBREF_TEAM_NAMES, LEAGUES, RAW_DIR, league_slug
 
 logging.basicConfig(
     level=logging.INFO,
@@ -56,19 +56,25 @@ def _flatten_columns(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def _filter_to_team(df: pd.DataFrame, team: str) -> pd.DataFrame:
-    """Return only the rows belonging to ``team``.
+def _filter_to_team(df: pd.DataFrame, team_token: str) -> pd.DataFrame:
+    """Return only the rows belonging to the team identified by ``team_token``.
 
-    Handles ``team`` living in the index (FBref's typical MultiIndex) or as a
-    plain column. Index levels are reset to columns so the saved parquet retains
-    league/season/team context. Frames without a team field are returned as-is.
+    Matching is a case-insensitive substring test so FBref short names work
+    regardless of display variant (``"Leverkusen"`` matches ``"Bayer
+    Leverkusen"``). Opponent rows (``"vs <team>"``) are excluded. The team field
+    may live in the index (FBref's typical MultiIndex) or as a plain column;
+    index levels are reset to columns so the saved parquet keeps full context.
+    Frames without a team field are returned unchanged.
     """
     if df is None or df.empty:
         return pd.DataFrame() if df is None else df
     if isinstance(df.index, pd.MultiIndex) or df.index.name is not None:
         df = df.reset_index()
     if "team" in df.columns:
-        return df[df["team"] == team].reset_index(drop=True)
+        names = df["team"].astype(str)
+        is_opponent = names.str.strip().str.lower().str.startswith("vs ")
+        matches = names.str.contains(team_token, case=False, na=False) & ~is_opponent
+        return df[matches].reset_index(drop=True)
     return df
 
 
@@ -95,7 +101,7 @@ def collect_team_season_stats(output_dir: str | Path = RAW_DIR) -> dict[str, lis
     succeeded: list[str] = []
     failed: list[str] = []
     for league, seasons in LEAGUES.items():
-        team = TEAM_SLUGS[league]
+        team = FBREF_TEAM_NAMES[league]
         slug = league_slug(league)
         for stat_type in TEAM_SEASON_STAT_TYPES:
             tag = f"team_season:{slug}:{stat_type}"
@@ -123,7 +129,7 @@ def collect_team_match_stats(output_dir: str | Path = RAW_DIR) -> dict[str, list
     succeeded: list[str] = []
     failed: list[str] = []
     for league, seasons in LEAGUES.items():
-        team = TEAM_SLUGS[league]
+        team = FBREF_TEAM_NAMES[league]
         slug = league_slug(league)
         for stat_type in TEAM_MATCH_STAT_TYPES:
             tag = f"team_match:{slug}:{stat_type}"
