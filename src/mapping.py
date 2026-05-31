@@ -173,6 +173,83 @@ def _meta(df: pd.DataFrame, club: str | None) -> dict:
 
 
 # --------------------------------------------------------------------------- #
+# Understat -> real per-match PPDA
+# --------------------------------------------------------------------------- #
+UNDERSTAT_TEAM_ALIASES: dict[str, list[str]] = {
+    "home_team": ["home_team", "home"],
+    "away_team": ["away_team", "away"],
+    "home_ppda": ["home_ppda"],
+    "away_ppda": ["away_ppda"],
+    "home_xg": ["home_xg"],
+    "away_xg": ["away_xg"],
+    "season": ["season"],
+    "date": ["date"],
+}
+
+
+def build_ppda_understat(understat_df: pd.DataFrame) -> pd.DataFrame:
+    """Per-club per-match PPDA from an Understat team-match frame.
+
+    Understat returns one row per match with ``home_*``/``away_*`` columns;
+    ``{side}_ppda`` is the pressing team's passes-allowed-per-defensive-action.
+    This reshapes to one row per (club, match) with a real ``ppda`` column and
+    a rolling 5-match mean, normalising team names to display form.
+    """
+    if understat_df is None or understat_df.empty:
+        return pd.DataFrame()
+    cols = rename_by_aliases(understat_df, UNDERSTAT_TEAM_ALIASES)
+    if "home_ppda" not in cols.columns or "home_team" not in cols.columns:
+        logger.warning("build_ppda_understat: missing ppda/team columns; skipping.")
+        return pd.DataFrame()
+
+    date = cols.get("date")
+    season = cols.get("season")
+    frames = []
+    for side, opp in (("home", "away"), ("away", "home")):
+        sub = pd.DataFrame({
+            "club": cols[f"{side}_team"].map(normalise_team),
+            "opponent": cols[f"{opp}_team"].map(normalise_team),
+            "ppda": pd.to_numeric(cols[f"{side}_ppda"], errors="coerce"),
+        })
+        if date is not None:
+            sub["date"] = pd.to_datetime(date, errors="coerce")
+        if season is not None:
+            sub["season"] = season.map(fbref_season_to_display)
+        frames.append(sub)
+    out = pd.concat(frames, ignore_index=True)
+    if "date" in out.columns:
+        out = out.sort_values("date").reset_index(drop=True)
+    out = add_rolling(out, ["ppda"], group_col="club")
+    out = out.rename(columns={"ppda_roll5": "rolling_ppda_5"})
+    return out
+
+
+def merge_pressing(
+    proxy_df: pd.DataFrame,
+    ppda_df: pd.DataFrame,
+) -> pd.DataFrame:
+    """Combine the FBref def-actions proxy with Understat PPDA on (club, date).
+
+    Either input may be empty. When both exist they are merged on the nearest
+    matching (club, date); PPDA columns fill the ``NaN`` placeholders the proxy
+    builder emits.
+    """
+    if proxy_df is None or proxy_df.empty:
+        return ppda_df if ppda_df is not None else pd.DataFrame()
+    if ppda_df is None or ppda_df.empty:
+        return proxy_df
+
+    base = proxy_df.copy()
+    add = ppda_df[["club", "date", "ppda", "rolling_ppda_5"]].copy()
+    for frame in (base, add):
+        if "date" in frame.columns:
+            frame["date"] = pd.to_datetime(frame["date"], errors="coerce")
+    base = base.drop(columns=[c for c in ("ppda", "rolling_ppda_5") if c in base.columns])
+    merged = base.merge(add, on=["club", "date"], how="left")
+    return merged
+
+
+# --------------------------------------------------------------------------- #
 # Builders: match-level
 # --------------------------------------------------------------------------- #
 def build_pressing(misc_match_df: pd.DataFrame, club: str | None = None) -> pd.DataFrame:

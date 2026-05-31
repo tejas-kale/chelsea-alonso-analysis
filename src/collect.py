@@ -180,6 +180,40 @@ def collect_player_season_stats(output_dir: str | Path = RAW_DIR) -> dict[str, l
 
 
 # --------------------------------------------------------------------------- #
+# Understat (real per-match PPDA + xG)
+# --------------------------------------------------------------------------- #
+def collect_understat(output_dir: str | Path = RAW_DIR) -> dict[str, list[str]]:
+    """Pull per-match team stats from Understat for each tracked league/season.
+
+    Understat exposes a real ``ppda`` value per match (passes attempted by the
+    opponent / defensive actions, in the opponent's pressing zone) which FBref
+    no longer publishes. Output is the full home/away match frame; filtering to
+    the target club happens downstream in the mapping layer (both home and away
+    rows are relevant). Saved to ``data/raw/understat_{league_slug}.parquet``.
+    """
+    output_dir = Path(output_dir)
+    succeeded: list[str] = []
+    failed: list[str] = []
+    for league, seasons in LEAGUES.items():
+        slug = league_slug(league)
+        tag = f"understat:{slug}"
+        logger.info("Pulling Understat team-match stats for %s %s...", league, seasons)
+        try:
+            understat = sd.Understat(leagues=league, seasons=seasons)
+            df = understat.read_team_match_stats()
+            df = _flatten_columns(df)
+            if isinstance(df.index, pd.MultiIndex) or df.index.name is not None:
+                df = df.reset_index()
+            _save_parquet(df, output_dir / f"understat_{slug}.parquet")
+            succeeded.append(tag)
+        except Exception as exc:  # noqa: BLE001
+            logger.error("FAILED %s: %s", tag, exc)
+            failed.append(tag)
+    _print_summary(succeeded, failed)
+    return {"succeeded": succeeded, "failed": failed}
+
+
+# --------------------------------------------------------------------------- #
 # Match lineups (for settled-XI / squad-health + detailed positions)
 # --------------------------------------------------------------------------- #
 def collect_lineups(output_dir: str | Path = RAW_DIR) -> dict[str, list[str]]:
@@ -210,6 +244,41 @@ def collect_lineups(output_dir: str | Path = RAW_DIR) -> dict[str, list[str]]:
         except Exception as exc:  # noqa: BLE001
             logger.error("FAILED %s: %s", tag, exc)
             failed.append(tag)
+    _print_summary(succeeded, failed)
+    return {"succeeded": succeeded, "failed": failed}
+
+
+# --------------------------------------------------------------------------- #
+# FBref advanced team-season tables (passing / possession / defense / gca)
+# --------------------------------------------------------------------------- #
+def collect_fbref_advanced(output_dir: str | Path = RAW_DIR) -> dict[str, list[str]]:
+    """Scrape the advanced team-season tables soccerdata 1.9.0 does not expose.
+
+    Covers ``passing, possession, defense, goal_shot_creation, passing_types``
+    via :class:`src.fbref_scraper.FBrefAdvanced`, filtered to the target club.
+    Saved to ``data/raw/team_season_{league_slug}_{stat_type}.parquet`` — the
+    same path the mapping layer already reads for these tables.
+    """
+    from src.fbref_scraper import ADVANCED_PAGES, FBrefAdvanced
+
+    output_dir = Path(output_dir)
+    succeeded: list[str] = []
+    failed: list[str] = []
+    for league, seasons in LEAGUES.items():
+        team = FBREF_TEAM_NAMES[league]
+        slug = league_slug(league)
+        for stat_type in ADVANCED_PAGES:
+            tag = f"fbref_advanced:{slug}:{stat_type}"
+            logger.info("Scraping advanced %s for %s %s...", stat_type, league, seasons)
+            try:
+                scraper = FBrefAdvanced(leagues=league, seasons=seasons)
+                df = scraper.read_team_season_advanced(stat_type)
+                df = _filter_to_team(df, team)
+                _save_parquet(df, output_dir / f"team_season_{slug}_{stat_type}.parquet")
+                succeeded.append(tag)
+            except Exception as exc:  # noqa: BLE001
+                logger.error("FAILED %s: %s", tag, exc)
+                failed.append(tag)
     _print_summary(succeeded, failed)
     return {"succeeded": succeeded, "failed": failed}
 
@@ -260,7 +329,9 @@ def main(output_dir: str | Path = RAW_DIR) -> None:
     collect_team_season_stats(output_dir)
     collect_team_match_stats(output_dir)
     collect_player_season_stats(output_dir)
+    collect_understat(output_dir)
     collect_lineups(output_dir)
+    collect_fbref_advanced(output_dir)
     collect_sofifa_ratings(output_dir)
     logger.info("Collection pipeline finished.")
 

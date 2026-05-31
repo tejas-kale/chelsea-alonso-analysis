@@ -27,10 +27,12 @@ from src.mapping import (
     build_alonso_dna_table,
     build_buildup,
     build_player_fits,
+    build_ppda_understat,
     build_pressing,
     build_set_pieces,
     build_squad_health,
     build_wing_backs,
+    merge_pressing,
 )
 from src.sample_data import build_sample_data
 
@@ -41,6 +43,18 @@ logger = logging.getLogger(__name__)
 def _load_raw(raw_dir: Path, kind: str, stat: str, slug: str) -> pd.DataFrame:
     """Load one raw parquet file (``{kind}_{slug}_{stat}.parquet``) or empty."""
     path = raw_dir / f"{kind}_{slug}_{stat}.parquet"
+    if not path.exists():
+        return pd.DataFrame()
+    try:
+        return pd.read_parquet(path)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Could not read %s: %s", path, exc)
+        return pd.DataFrame()
+
+
+def _load_understat(raw_dir: Path, slug: str) -> pd.DataFrame:
+    """Load the Understat team-match parquet for a league slug, or empty."""
+    path = raw_dir / f"understat_{slug}.parquet"
     if not path.exists():
         return pd.DataFrame()
     try:
@@ -65,10 +79,11 @@ def _write(df: pd.DataFrame, out: Path, name: str) -> bool:
 
 def build_live_tables(raw_dir: Path, out: Path) -> list[str]:
     """Build every live-wired table across all leagues. Returns table names written."""
-    pressing, buildup, set_pieces = [], [], []
+    pressing, buildup, set_pieces, ppda = [], [], [], []
     for league in LEAGUES:
         slug = league_slug(league)
         pressing.append(build_pressing(_load_raw(raw_dir, "team_match", "misc", slug)))
+        ppda.append(build_ppda_understat(_load_understat(raw_dir, slug)))
         buildup.append(build_buildup(
             _load_raw(raw_dir, "team_match", "passing", slug),
             _load_raw(raw_dir, "team_match", "possession", slug),
@@ -84,7 +99,9 @@ def build_live_tables(raw_dir: Path, out: Path) -> list[str]:
         return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
 
     written = []
-    if _write(_concat(pressing), out, "pressing"):
+    # Pressing = FBref def-actions proxy enriched with real Understat PPDA.
+    pressing_df = merge_pressing(_concat(pressing), _concat(ppda))
+    if _write(pressing_df, out, "pressing"):
         written.append("pressing")
     if _write(_concat(buildup), out, "buildup"):
         written.append("buildup")

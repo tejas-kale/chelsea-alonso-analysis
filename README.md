@@ -48,30 +48,56 @@ uv run python -m src.process        # or: python -m src.sample_data (demo only)
 uv run streamlit run app.py
 ```
 
+### Data sources
+
+| Source | Reader | Used for |
+|---|---|---|
+| FBref (via `soccerdata`) | `read_team_season_stats`, `read_team_match_stats`, `read_player_season_stats`, `read_lineup` | standard / misc / shooting team & player stats, lineups |
+| FBref advanced (custom) | `src.fbref_scraper.FBrefAdvanced` | passing / possession / defense / gca / passing_types — tables `soccerdata` 1.9.0 does **not** expose |
+| Understat (via `soccerdata`) | `read_team_match_stats` | real per-match **PPDA** + xG |
+| SoFIFA (via `soccerdata`) | `read_ratings` | FIFA attribute vectors for role-fit |
+
+`soccerdata` 1.9.0's FBref reader only exposes `standard / keeper / shooting /
+playing_time / misc` for team & player season stats — not `passing`,
+`possession`, `defense` or `goal_shot_creation`. Those tables are free on FBref
+but live inside HTML comments, so `src/fbref_scraper.py` subclasses
+`soccerdata.FBref` (reusing its cached, rate-limited session) and parses them
+directly into the same `team_season_{slug}_{stat_type}.parquet` paths the
+mapping layer already reads.
+
 ### Live FBref column mapping
 
 `src/mapping.py` translates raw, *flattened* soccerdata frames into the processed
-schema. It handles three live-data realities:
+schema. It handles several live-data realities:
 
 - **Season codes** come back as `2324`; `fbref_season_to_display` normalises them
   to `2023-2024`.
 - **Team names** are FBref short forms (`Leverkusen`, or `vs Chelsea` for
-  opponent rows); `normalise_team` maps them to display names.
+  opponent rows) — and Understat uses its own names; `normalise_team` maps them
+  all to display names.
 - **Columns** are group-prefixed after flattening (`Performance_Int`,
   `Total_Att`, `Carries_PrgDist`). They are resolved through *alias lists*
-  (`resolve_column`) rather than one hardcoded spelling, so minor FBref naming
-  drift does not silently zero-out a metric.
+  (`resolve_column`) rather than one hardcoded spelling, so minor naming drift
+  does not silently zero-out a metric.
 
-`src/process.py` wires `buildup`, `set_pieces`, `player_fits` and a `pressing`
-proxy to live data; player-lineup–dependent tables (`wing_backs`, `alonso_dna`,
-`squad_health`) stay on demo data pending a reliable per-match lineup source.
+`src/process.py` wires **every** processed table to live data when the raw files
+exist: `pressing` (def-actions proxy + real Understat PPDA via `merge_pressing`),
+`buildup`, `set_pieces`, `player_fits`, and the lineup-dependent `squad_health`,
+`wing_backs` and `alonso_dna`. Detailed player roles (LB/RB/CM/AM…) come from each
+player's modal starting position in the lineups, since FBref's season `pos` is
+only coarse (`DF/MF/FW`).
 
-> **Note on PPDA.** Modern FBref no longer publishes the StatsBomb "Pressures" /
-> pitch-zone columns the original PPDA formula assumed. Live pressing therefore
-> falls back to the defensive-actions proxy (`Fls + Int + TklW` per 90) used in
-> the project notebook; PPDA / press-success fields are left `NaN` and the
-> Pressing page surfaces the proxy chart instead. The demo dataset still
-> includes synthetic PPDA so the benchmark visualisation is demonstrable.
+> **Remaining gaps (free data).**
+> - *PPDA* now uses Understat's real per-match value (`att/def`). FBref's own
+>   *press-success %* and *pitch-zone press split* still aren't published by
+>   modern FBref, so those specific fields stay `NaN`; the Pressing page shows a
+>   defensive-actions proxy (`Fls + Int + TklW` per 90) alongside real PPDA.
+> - *Striker drop-deep* (`striker_mid_touch_pct`) needs player-level touch-by-third
+>   data, which is published only at team level — so this one DNA component stays
+>   `NaN` on live data. The other DNA components are real.
+>
+> The synthetic demo dataset fills every field (including these) so charts and
+> the benchmark lines are always demonstrable offline.
 
 If SoFIFA scraping is blocked (it needs a headless Chrome), download the
 `stefanoleone992` FIFA dataset CSV from Kaggle and place it at

@@ -201,3 +201,62 @@ def test_build_alonso_dna():
     # Striker mid-third touch% needs possession data we don't have -> NaN.
     assert pd.isna(row["striker_mid_touch_pct"])
     assert row["club"] == "Bayer Leverkusen"
+
+
+# --------------------------------------------------------------------------- #
+# Understat PPDA builders
+# --------------------------------------------------------------------------- #
+def _understat() -> pd.DataFrame:
+    # One row per match, mirroring soccerdata.Understat.read_team_match_stats.
+    return pd.DataFrame({
+        "league": ["GER-Bundesliga"] * 3,
+        "season": ["2324"] * 3,
+        "game": ["g1", "g2", "g3"],
+        "date": pd.to_datetime(["2023-08-19", "2023-08-26", "2023-09-02"]),
+        "home_team": ["Bayer Leverkusen", "RB Leipzig", "Bayer Leverkusen"],
+        "away_team": ["RB Leipzig", "Bayer Leverkusen", "Bayern Munich"],
+        "home_ppda": [8.0, 12.0, 7.0],
+        "away_ppda": [11.0, 9.0, 13.0],
+        "home_xg": [2.1, 1.0, 2.5],
+        "away_xg": [0.8, 1.4, 1.1],
+    })
+
+
+def test_build_ppda_understat_reshape():
+    out = mapping.build_ppda_understat(_understat())
+    # Two rows per match -> 6 rows; clubs normalised.
+    assert len(out) == 6
+    lev = out[out["club"] == "Bayer Leverkusen"].sort_values("date")
+    # Leverkusen PPDA: home g1 = 8.0, away g2 = 9.0, home g3 = 7.0.
+    assert list(lev["ppda"]) == pytest.approx([8.0, 9.0, 7.0])
+    assert "rolling_ppda_5" in out.columns
+    assert set(lev["opponent"]) == {"RB Leipzig", "Bayern Munich"}
+
+
+def test_build_ppda_understat_empty():
+    assert mapping.build_ppda_understat(pd.DataFrame()).empty
+
+
+def test_merge_pressing_fills_ppda():
+    proxy = pd.DataFrame({
+        "club": ["Bayer Leverkusen", "Bayer Leverkusen"],
+        "date": pd.to_datetime(["2023-08-19", "2023-09-02"]),
+        "def_actions_p90": [30.0, 28.0],
+        "ppda": [float("nan"), float("nan")],  # placeholder from proxy builder
+    })
+    ppda = pd.DataFrame({
+        "club": ["Bayer Leverkusen", "Bayer Leverkusen"],
+        "date": pd.to_datetime(["2023-08-19", "2023-09-02"]),
+        "ppda": [8.0, 7.0],
+        "rolling_ppda_5": [float("nan"), float("nan")],
+    })
+    merged = mapping.merge_pressing(proxy, ppda)
+    assert list(merged["ppda"]) == pytest.approx([8.0, 7.0])  # real PPDA, not NaN
+    assert "def_actions_p90" in merged.columns
+
+
+def test_merge_pressing_handles_empty_sides():
+    proxy = pd.DataFrame({"club": ["Chelsea"], "date": pd.to_datetime(["2026-08-15"]),
+                          "def_actions_p90": [25.0]})
+    assert mapping.merge_pressing(proxy, pd.DataFrame()).equals(proxy)
+    assert mapping.merge_pressing(pd.DataFrame(), proxy).equals(proxy)
