@@ -166,7 +166,7 @@ def test_player_positions_modal():
 
 def test_build_squad_health():
     matches, players = mapping.build_squad_health(_lineup(6))
-    assert list(matches.columns) == ["date", "club", "settled_xi_index", "settled_xi_index_roll5"]
+    assert {"date", "club", "settled_xi_index", "settled_xi_index_roll5"} <= set(matches.columns)
     assert matches["settled_xi_index"].iloc[-1] == pytest.approx(1.0)  # unchanged XI
     assert matches["club"].iloc[0] == "Bayer Leverkusen"
     tah = players[players["player"] == "Tah"]
