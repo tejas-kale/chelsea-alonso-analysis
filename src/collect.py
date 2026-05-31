@@ -34,9 +34,11 @@ TEAM_SEASON_STAT_TYPES = [
     "goal_shot_creation", "defense", "possession", "playing_time", "misc",
 ]
 TEAM_MATCH_STAT_TYPES = ["schedule", "defense", "passing", "possession", "standard", "misc"]
-PLAYER_SEASON_STAT_TYPES = [
-    "standard", "passing", "possession", "defense", "playing_time", "goal_shot_creation",
-]
+# read_player_season_stats only supports these stat types in soccerdata. The
+# 'standard' table already carries Progression_PrgP / Progression_PrgC plus
+# Performance (Gls/Ast) and Expected (xG/xAG), which is all the player-level
+# metrics need; detailed positions come from the lineup data instead.
+PLAYER_SEASON_STAT_TYPES = ["standard", "shooting", "playing_time", "misc"]
 
 # FC24 / FC25 SoFIFA version ids (approximate; "all" is the safe default).
 SOFIFA_VERSIONS = "all"
@@ -178,6 +180,41 @@ def collect_player_season_stats(output_dir: str | Path = RAW_DIR) -> dict[str, l
 
 
 # --------------------------------------------------------------------------- #
+# Match lineups (for settled-XI / squad-health + detailed positions)
+# --------------------------------------------------------------------------- #
+def collect_lineups(output_dir: str | Path = RAW_DIR) -> dict[str, list[str]]:
+    """Pull per-match starting lineups for each tracked league/season.
+
+    ``read_lineup`` scrapes one match report per game, so this is the slowest
+    collection step. Output carries ``game, team, player, is_starter, position,
+    minutes_played`` and is filtered to the target club. Saved to
+    ``data/raw/lineup_{league_slug}.parquet``.
+    """
+    output_dir = Path(output_dir)
+    succeeded: list[str] = []
+    failed: list[str] = []
+    for league, seasons in LEAGUES.items():
+        team = FBREF_TEAM_NAMES[league]
+        slug = league_slug(league)
+        tag = f"lineup:{slug}"
+        logger.info("Pulling lineups for %s %s (slow — one report per game)...", league, seasons)
+        try:
+            fbref = sd.FBref(leagues=league, seasons=seasons)
+            df = fbref.read_lineup()
+            df = _flatten_columns(df)
+            if isinstance(df.index, pd.MultiIndex) or df.index.name is not None:
+                df = df.reset_index()
+            df = _filter_to_team(df, team)
+            _save_parquet(df, output_dir / f"lineup_{slug}.parquet")
+            succeeded.append(tag)
+        except Exception as exc:  # noqa: BLE001
+            logger.error("FAILED %s: %s", tag, exc)
+            failed.append(tag)
+    _print_summary(succeeded, failed)
+    return {"succeeded": succeeded, "failed": failed}
+
+
+# --------------------------------------------------------------------------- #
 # SoFIFA ratings
 # --------------------------------------------------------------------------- #
 def collect_sofifa_ratings(
@@ -223,6 +260,7 @@ def main(output_dir: str | Path = RAW_DIR) -> None:
     collect_team_season_stats(output_dir)
     collect_team_match_stats(output_dir)
     collect_player_season_stats(output_dir)
+    collect_lineups(output_dir)
     collect_sofifa_ratings(output_dir)
     logger.info("Collection pipeline finished.")
 

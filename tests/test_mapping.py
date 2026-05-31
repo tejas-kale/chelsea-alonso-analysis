@@ -109,3 +109,95 @@ def test_build_player_fits_pace_alias():
 
 def test_build_pressing_empty():
     assert mapping.build_pressing(pd.DataFrame()).empty
+
+
+# --------------------------------------------------------------------------- #
+# Lineup-dependent builders
+# --------------------------------------------------------------------------- #
+# 11-man XI with detailed positions, mirroring real read_lineup output.
+_XI = [
+    ("Hradecky", "GK"), ("Tah", "CB"), ("Hincapie", "CB"), ("Kossounou", "CB"),
+    ("Grimaldo", "LB"), ("Frimpong", "RB"), ("Xhaka", "CM"), ("Andrich", "DM"),
+    ("Wirtz", "AM"), ("Hofmann", "RW"), ("Boniface", "FW"),
+]
+
+
+def _lineup(n_games: int = 6) -> pd.DataFrame:
+    rows = []
+    for g in range(1, n_games + 1):
+        date = pd.Timestamp("2023-08-15") + pd.Timedelta(weeks=g)
+        game = f"{date.date()} Bayer Leverkusen-Opp{g}"
+        for name, pos in _XI:
+            rows.append(dict(league="GER-Bundesliga", season="2324", game=game,
+                             team="Bayer Leverkusen", player=name, jersey_number=1,
+                             is_starter=True, position=pos, minutes_played=90))
+    return pd.DataFrame(rows)
+
+
+def _player_std() -> pd.DataFrame:
+    return pd.DataFrame({
+        "league": ["GER-Bundesliga"] * 7, "season": ["2324"] * 7, "team": ["Leverkusen"] * 7,
+        "player": ["Grimaldo", "Frimpong", "Xhaka", "Andrich", "Wirtz", "Boniface", "Tah"],
+        "pos": ["DF", "DF", "MF", "MF", "MF", "FW", "DF"],
+        "Playing Time_Min": [2800, 2700, 2600, 2400, 2500, 2300, 2900],
+        "Progression_PrgP": [210, 150, 250, 180, 160, 40, 90],
+        "Progression_PrgC": [90, 140, 40, 30, 160, 70, 20],
+        "Performance_Gls": [3, 12, 2, 1, 11, 18, 2],
+        "Performance_Ast": [12, 9, 8, 3, 11, 5, 1],
+        "Expected_xG": [3.1, 9.5, 1.8, 1.2, 9.0, 15.5, 2.2],
+        "Expected_xAG": [10.2, 7.1, 6.5, 2.1, 9.8, 4.0, 0.8],
+    })
+
+
+def test_build_lineup_long():
+    out = mapping.build_lineup_long(_lineup(2))
+    assert {"date", "match_id", "team", "player", "started", "minutes", "position"} <= set(out.columns)
+    assert out["team"].iloc[0] == "Bayer Leverkusen"
+    assert out["date"].iloc[0] == pd.Timestamp("2023-08-22")
+    assert out["started"].all()
+
+
+def test_player_positions_modal():
+    long = mapping.build_lineup_long(_lineup(3))
+    pos = mapping.player_positions(long)
+    grimaldo = pos[pos["player"] == "Grimaldo"]["position"].iloc[0]
+    assert grimaldo == "LB"
+
+
+def test_build_squad_health():
+    matches, players = mapping.build_squad_health(_lineup(6))
+    assert list(matches.columns) == ["date", "club", "settled_xi_index", "settled_xi_index_roll5"]
+    assert matches["settled_xi_index"].iloc[-1] == pytest.approx(1.0)  # unchanged XI
+    assert matches["club"].iloc[0] == "Bayer Leverkusen"
+    tah = players[players["player"] == "Tah"]
+    assert tah["available_pct"].iloc[0] == pytest.approx(100.0)
+    assert tah["minutes"].iloc[0] == pytest.approx(6 * 90)
+
+
+def test_build_wing_backs_sides_and_values():
+    team_df, players_df = mapping.build_wing_backs(_player_std(), _lineup())
+    row = team_df.iloc[0]
+    # Grimaldo PrgP 210 over 2800 min -> 6.75 p90 (only left WB).
+    assert row["lwb_prog_passes_p90"] == pytest.approx(210 / (2800 / 90), abs=0.05)
+    # Frimpong G+A 21 over 2700 min -> 0.70 p90 (only right WB).
+    assert row["rwb_ga_p90"] == pytest.approx(21 / (2700 / 90), abs=0.02)
+    assert np.isfinite(row["asymmetry_index"])
+    assert row["club"] == "Bayer Leverkusen"
+
+    sides = dict(zip(players_df["player"], players_df["side"]))
+    assert sides["Grimaldo"] == "L" and sides["Frimpong"] == "R"
+    grimaldo = players_df[players_df["player"] == "Grimaldo"].iloc[0]
+    assert grimaldo["prog_passes_p90"] == pytest.approx(210 / (2800 / 90), abs=0.05)
+
+
+def test_build_alonso_dna():
+    dna = mapping.build_alonso_dna_table(_player_std(), _lineup())
+    row = dna.iloc[0]
+    # DM = Xhaka(CM) + Andrich(DM): mean of PrgP p90.
+    expected_dm = np.mean([250 / (2600 / 90), 180 / (2400 / 90)])
+    assert row["dm_prog_passes"] == pytest.approx(expected_dm, abs=0.1)
+    # No.10 = Wirtz(AM) progressive carries p90.
+    assert row["no10_prog_carries"] == pytest.approx(160 / (2500 / 90), abs=0.1)
+    # Striker mid-third touch% needs possession data we don't have -> NaN.
+    assert pd.isna(row["striker_mid_touch_pct"])
+    assert row["club"] == "Bayer Leverkusen"

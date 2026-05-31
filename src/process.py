@@ -24,10 +24,13 @@ import pandas as pd
 
 from src.config import LEAGUES, PROCESSED_DIR, RAW_DIR, league_slug
 from src.mapping import (
+    build_alonso_dna_table,
     build_buildup,
     build_player_fits,
     build_pressing,
     build_set_pieces,
+    build_squad_health,
+    build_wing_backs,
 )
 from src.sample_data import build_sample_data
 
@@ -97,6 +100,40 @@ def build_live_tables(raw_dir: Path, out: Path) -> list[str]:
             logger.error("Could not read sofifa_players.parquet: %s", exc)
     if _write(build_player_fits(sofifa), out, "player_fits"):
         written.append("player_fits")
+
+    # --- Player-lineup-dependent tables (squad health, wing-backs, DNA) --- #
+    def _concat(frames):
+        frames = [f for f in frames if f is not None and not f.empty]
+        return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+
+    def _read_per_league(filename_fmt: str) -> pd.DataFrame:
+        frames = []
+        for lg in LEAGUES:
+            path = raw_dir / filename_fmt.format(slug=league_slug(lg))
+            if path.exists():
+                try:
+                    frames.append(pd.read_parquet(path))
+                except Exception as exc:  # noqa: BLE001
+                    logger.error("Could not read %s: %s", path, exc)
+        return _concat(frames)
+
+    lineups = _read_per_league("lineup_{slug}.parquet")
+    player_std = _read_per_league("player_season_{slug}_standard.parquet")
+
+    sh_matches, sh_players = build_squad_health(lineups)
+    if _write(sh_matches, out, "squad_health_matches"):
+        written.append("squad_health_matches")
+    if _write(sh_players, out, "squad_health_players"):
+        written.append("squad_health_players")
+
+    wb_team, wb_players = build_wing_backs(player_std, lineups)
+    if _write(wb_team, out, "wing_backs_team"):
+        written.append("wing_backs_team")
+    if _write(wb_players, out, "wing_backs_players"):
+        written.append("wing_backs_players")
+
+    if _write(build_alonso_dna_table(player_std, lineups, sh_matches), out, "alonso_dna"):
+        written.append("alonso_dna")
     return written
 
 
